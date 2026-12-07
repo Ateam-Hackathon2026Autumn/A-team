@@ -172,7 +172,6 @@ REST_FRAMEWORK = {
         "report": "10/hour",
         "order": "30/hour",
         "password_check": "10/hour",
-        "email_verification_resend": "10/hour",
         "email_verification_resend_minute": "1/min",
         "email_verification_resend_hour": "5/hour",
         # 画像アップロード（同じユーザー。api/views/public/uploads.py）
