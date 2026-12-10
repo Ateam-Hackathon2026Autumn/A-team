@@ -1,0 +1,51 @@
+# アプリのデプロイ（参考実装）
+#
+#   main に push（PR のマージ）      → stg 環境にデプロイ
+#   v で始まるタグを push（v1.0.0）  → prd 環境にデプロイ
+#
+# ここで扱うのは「アプリのリリース」だけ:
+#   バックエンドのイメージ、DB のマイグレーション、ECS サービスの更新、フロントの配置
+# VPC・RDS・ALB などの「インフラの変更」は、今までどおり人が terraform apply する（このワークフローは Terraform を実行しない）。
+#
+# 使い始める前の準備（1回だけ。詳しくは infra/github_actions/main.tf の冒頭）:
+#   1. infra/github_actions/ を apply して、GitHub Actions 用の IAM ロールを作る
+#   2. GitHub の Settings → Environments に stg と prd を作り、Variables を登録する
+#   3. リポジトリの Variables に DEPLOY_ENABLED=true を登録する（登録するまで、このワークフローは何もしない）
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+# 呼び出し先のジョブで必要な権限だけを個別に渡す
+permissions: {}
+
+jobs:
+  stg:
+    name: stg にデプロイ
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/deploy-env.yml
+    with:
+      environment: stg
+      # stg ではイメージを新しく作る。タグはコミットの SHA（どのコードから作ったかが一意に決まる）
+      mode: build
+      image_tag: ${{ github.sha }}
+    permissions:
+      id-token: write # AWS に「GitHub Actions のこのジョブです」と証明するトークンを発行する（OIDC）
+      contents: read
+
+  prd:
+    name: prd にデプロイ
+    if: startsWith(github.ref, 'refs/tags/v') && vars.DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/deploy-env.yml
+    with:
+      environment: prd
+      # prd では作り直さない。stg で動作確認したイメージそのものをコピーして使う
+      mode: promote
+      image_tag: ${{ github.ref_name }}
+    permissions:
+      id-token: write
+      contents: read

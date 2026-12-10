@@ -62,6 +62,13 @@ resource "aws_ecs_service" "backend" {
     container_port   = var.container_port
   }
 
+  # どのイメージ（タスク定義のリビジョン）で動かすかは、GitHub Actions のデプロイ（.github/workflows/deploy.yml）が決める。
+  # これがないと、インフラの変更で apply するたびに、サービスが var.image_tag の古いイメージに戻ってしまう。
+  # Terraform がタスク定義を変えたとき（環境変数・CPU など）は新しいリビジョンが登録され、次のデプロイから使われる。
+  lifecycle {
+    ignore_changes = [task_definition]
+  }
+
   # Network and listener readiness is carried by the input outputs.
   depends_on = [aws_iam_role_policy.ecs_execution, aws_iam_role_policy.ecs_uploads, terraform_data.migration]
 }

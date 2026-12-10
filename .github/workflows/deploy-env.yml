@@ -1,0 +1,245 @@
+# 1つの環境へのデプロイ手順（deploy.yml から呼ばれる。stg と prd で同じ手順を使う）
+#
+# 環境ごとに違う値は、GitHub の Environment（stg・prd）の Variables から読む。秘密の値は1つも使わない。
+#   AWS_DEPLOY_ROLE_ARN         このワークフローが使う IAM ロール（infra/github_actions/ で作る）
+#   AWS_REGION                  例: ap-northeast-1
+#   AWS_ACCOUNT_ID              デプロイ先の AWS アカウント ID（別のアカウントに誤ってデプロイしないための確認用）
+#   ECR_REPOSITORY              例: a-team-dev/backend
+#   SOURCE_ECR_REPOSITORY       prd だけ。コピー元（stg）のリポジトリ。例: a-team-dev/backend
+#   ECS_CLUSTER                 terraform output ecs_cluster_name
+#   ECS_SERVICE                 terraform output ecs_service_name
+#   ECS_TASK_FAMILY             例: a-team-dev-backend
+#   ECS_MIGRATION_TASK_FAMILY   例: a-team-dev-migration
+#   ECS_SUBNETS                 terraform output ecs_network_configuration の subnets（カンマ区切り）
+#   ECS_SECURITY_GROUP          同じく securityGroups
+#   ECS_LOG_GROUP               terraform output backend_log_group_name
+#   FRONTEND_BUCKET             terraform output frontend_bucket_name
+#   CLOUDFRONT_DISTRIBUTION_ID  terraform output frontend_distribution_id
+#   APP_URL                     terraform output frontend_url（末尾のスラッシュなし）
+name: Deploy to environment
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub の Environment 名（stg / prd）
+        required: true
+        type: string
+      mode:
+        description: build（イメージを作る）/ promote（stg のイメージをコピーする）
+        required: true
+        type: string
+      image_tag:
+        description: イメージに付けるタグ
+        required: true
+        type: string
+
+jobs:
+  deploy:
+    name: ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    # Environment を指定すると、その Environment の Variables が使える。
+    # prd には「承認者」を設定しておくと、承認されるまでここで止まる（Settings → Environments → prd）
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.APP_URL }}
+    # 同じ環境へのデプロイは1つずつ順番に。途中のデプロイは止めない（マイグレーションの途中で止まると危ない）
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        # 途中のコマンドが失敗したら、そこで止める（パイプの途中の失敗も見逃さない）
+        shell: bash
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID }}
+      ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+      SOURCE_ECR_REPOSITORY: ${{ vars.SOURCE_ECR_REPOSITORY }}
+      ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+      ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+      ECS_TASK_FAMILY: ${{ vars.ECS_TASK_FAMILY }}
+      ECS_MIGRATION_TASK_FAMILY: ${{ vars.ECS_MIGRATION_TASK_FAMILY }}
+      ECS_SUBNETS: ${{ vars.ECS_SUBNETS }}
+      ECS_SECURITY_GROUP: ${{ vars.ECS_SECURITY_GROUP }}
+      ECS_LOG_GROUP: ${{ vars.ECS_LOG_GROUP }}
+      FRONTEND_BUCKET: ${{ vars.FRONTEND_BUCKET }}
+      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+      APP_URL: ${{ vars.APP_URL }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+      DEPLOY_MODE: ${{ inputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # タグが main のコミットかを確かめるため、履歴を全部取る
+
+      - name: 設定の確認
+        run: |
+          missing=()
+          for name in AWS_REGION AWS_ACCOUNT_ID ECR_REPOSITORY ECS_CLUSTER ECS_SERVICE ECS_TASK_FAMILY \
+                      ECS_MIGRATION_TASK_FAMILY ECS_SUBNETS ECS_SECURITY_GROUP ECS_LOG_GROUP \
+                      FRONTEND_BUCKET CLOUDFRONT_DISTRIBUTION_ID APP_URL; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ "$DEPLOY_MODE" = "promote" ] && [ -z "$SOURCE_ECR_REPOSITORY" ]; then
+            missing+=("SOURCE_ECR_REPOSITORY")
+          fi
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Environment の Variables が足りません: ${missing[*]}"
+            exit 1
+          fi
+
+      - name: タグが main のコミットに付いているか（prd だけ）
+        if: inputs.mode == 'promote'
+        run: |
+          # main にマージされていない（＝ stg で確認していない）コミットを本番に出さない
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::タグ ${IMAGE_TAG} は main に入っていないコミットに付いています。"
+            exit 1
+          fi
+
+      # 長く使えるアクセスキーを GitHub に保存しない。その場かぎりの認証情報を AWS からもらう（OIDC）
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: デプロイ先の AWS アカウントの確認
+        run: |
+          actual=$(aws sts get-caller-identity --query Account --output text)
+          if [ "$actual" != "$AWS_ACCOUNT_ID" ]; then
+            echo "::error::想定と違う AWS アカウントにつながっています。"
+            exit 1
+          fi
+
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+
+      # ---------------------------------------------------------------- イメージ
+      - name: イメージを作って push（stg）
+        if: inputs.mode == 'build'
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          docker build --tag "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" backend
+          docker push "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+
+      - name: stg で確認したイメージをコピー（prd）
+        if: inputs.mode == 'promote'
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          # prd のリポジトリは同じタグを上書きできない設定（IMMUTABLE）。やり直しのときは、もうあるものを使う
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+               --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "イメージ $IMAGE_TAG はコピー済みです。"
+            exit 0
+          fi
+          # コピー元は「このタグが指すコミット」から stg で作ったイメージ
+          if ! aws ecr describe-images --repository-name "$SOURCE_ECR_REPOSITORY" \
+                 --image-ids imageTag="$GITHUB_SHA" >/dev/null 2>&1; then
+            echo "::error::コミット $GITHUB_SHA のイメージが stg にありません。先に main へマージして、stg へのデプロイを成功させてください。"
+            exit 1
+          fi
+          # 作り直さずに、同じ中身のままコピーする（「stg で動いたもの」と「本番に出すもの」が完全に同じになる）
+          docker buildx imagetools create \
+            --tag "$REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
+            "$REGISTRY/$SOURCE_ECR_REPOSITORY:$GITHUB_SHA"
+
+      - name: イメージを中身（ダイジェスト）で特定する
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          # タグは付け替えられるが、ダイジェスト（sha256:...）は中身から決まるので、後から別物にすり替わらない
+          digest=$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+            --image-ids imageTag="$IMAGE_TAG" --query 'imageDetails[0].imageDigest' --output text)
+          echo "IMAGE_URI=$REGISTRY/$ECR_REPOSITORY@$digest" >> "$GITHUB_ENV"
+          echo "デプロイするイメージ: $REGISTRY/$ECR_REPOSITORY@$digest"
+
+      # ---------------------------------------------------------------- マイグレーション
+      - name: DB のマイグレーション
+        run: |
+          # Terraform が作ったタスク定義を土台にして、イメージだけを差し替えた新しいリビジョンを登録する
+          task_definition=$(.github/scripts/register-task-definition.sh "$ECS_MIGRATION_TASK_FAMILY" "$IMAGE_URI")
+
+          # 起動して終了を待ち、終了コードを確かめる処理は、手元からの apply と同じスクリプトを使う
+          DEPLOY_CONFIG_JSON=$(jq -n \
+            --arg account "$AWS_ACCOUNT_ID" --arg region "$AWS_REGION" \
+            --arg cluster "$ECS_CLUSTER" --arg service "$ECS_SERVICE" \
+            --arg task_definition "$task_definition" --arg image "$IMAGE_URI" \
+            --arg subnets "$ECS_SUBNETS" --arg security_group "$ECS_SECURITY_GROUP" \
+            --arg log_group "$ECS_LOG_GROUP" \
+            '{
+              aws_account_id: $account, aws_region: $region,
+              cluster: $cluster, service: $service,
+              task_definition: $task_definition, container_name: "migration", image: $image,
+              network_configuration: { awsvpcConfiguration: {
+                subnets: ($subnets | split(",")), securityGroups: [$security_group], assignPublicIp: "DISABLED"
+              } },
+              log_group: $log_group, log_stream_prefix: "migration",
+              load_initial_data: false, timeout_seconds: 900
+            }')
+          export DEPLOY_CONFIG_JSON
+          # --from-terraform は「設定を DEPLOY_CONFIG_JSON から受け取る」という意味の指定
+          python3 infra/scripts/run_migration.py --from-terraform
+
+      # ---------------------------------------------------------------- バックエンド
+      # マイグレーションが失敗したら、ここには進まない（古いコードのまま動き続ける）
+      - name: ECS サービスを新しいイメージに更新
+        run: |
+          task_definition=$(.github/scripts/register-task-definition.sh "$ECS_TASK_FAMILY" "$IMAGE_URI")
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" \
+            --task-definition "$task_definition" >/dev/null
+
+          echo "新しいタスクが起動して、ヘルスチェックに通るのを待ちます…"
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+
+          # 新しいタスクが起動に失敗し続けると、ECS が自動で前のバージョンに戻す（サーキットブレーカー）。
+          # そのときも「安定した」と判定されるので、本当に新しいバージョンになっているかを確かめる
+          current=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].taskDefinition' --output text)
+          if [ "$current" != "$task_definition" ]; then
+            echo "::error::新しいタスクが起動できず、前のバージョンに戻りました。CloudWatch Logs（$ECS_LOG_GROUP）を確認してください。"
+            exit 1
+          fi
+
+      # ---------------------------------------------------------------- フロントエンド
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: フロントエンドをビルド
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: フロントエンドを S3 に置く
+        working-directory: frontend
+        run: |
+          # assets/ の下はファイル名に中身のハッシュが入るので、長くキャッシュさせてよい。
+          # 古いファイルは消さない（古い index.html を開いたままの人が、読み込めなくならないように）
+          aws s3 sync dist/assets "s3://$FRONTEND_BUCKET/assets" \
+            --cache-control "public, max-age=31536000, immutable"
+          # index.html などは名前が変わらないので、毎回新しいかどうかを確かめさせる
+          aws s3 sync dist "s3://$FRONTEND_BUCKET" --exclude "assets/*" --delete \
+            --cache-control "no-cache"
+          aws cloudfront create-invalidation --distribution-id "$CLOUDFRONT_DISTRIBUTION_ID" \
+            --paths "/*" >/dev/null
+
+      # ---------------------------------------------------------------- 確認
+      - name: 動作確認
+        run: |
+          # 利用者と同じ入口（CloudFront）から API に届くことを確かめる
+          curl --fail --silent --show-error --retry 5 --retry-delay 5 "$APP_URL/api/health/"
+          echo
+          {
+            echo "### ${{ inputs.environment }} にデプロイしました"
+            echo "- イメージ: \`$IMAGE_URI\`"
+            echo "- URL: $APP_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
