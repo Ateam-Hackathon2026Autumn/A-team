@@ -1,0 +1,11 @@
+# 開発・CI でだけ使う道具（lint など）。本番のイメージ（Dockerfile）には入れない。
+# 本番で動かすのに必要なものは requirements.txt に書く。
+#
+# 入れ方:
+#   手元の Python に入れる       : pip install -r backend/requirements-dev.txt
+#   起動中のコンテナに入れる     : docker compose exec backend pip install -r requirements-dev.txt
+#                                 （イメージを作り直すと消えるので、そのときはもう一度入れる）
+#
+# バージョンは固定する。CI（.github/workflows/ci.yml）もこのファイルから入れるので、
+# 手元と CI で同じ結果になる。上げるときはこのファイルだけを変える。
+ruff==0.15.12

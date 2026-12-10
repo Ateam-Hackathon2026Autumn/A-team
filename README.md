@@ -39,6 +39,17 @@ docker compose exec backend python manage.py createsuperuser # 初回のみ実�
 
 `frontend/` で `npm run lint` を実行するとコードを検査できます。`npm run format` で整形し、`npm run format:check` で整形済みか確認できます。
 
+### バックエンドのコード確認
+
+lint（ruff）は開発用の道具なので、本番用の `backend/requirements.txt` とは別の `backend/requirements-dev.txt` に書いてあります。
+
+```bash
+pip install -r backend/requirements-dev.txt   # 初回だけ
+ruff check backend
+```
+
+テストは `docker compose exec backend python manage.py test` で実行できます。
+
 ### 開発用のデータ
 
 カテゴリー・エリア・都道府県のマスタは Compose の起動時に投入されます。画面確認用の会員・商品などが必要な場合は `seed_dev` を実行します。
