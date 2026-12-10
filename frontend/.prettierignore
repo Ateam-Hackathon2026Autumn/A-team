@@ -2,3 +2,5 @@ dist
 node_modules
 package-lock.json
 public/**/*.{jpg,jpeg,png,webp,mp4,webm}
+# API の定義書から自動で作るファイル（npm run gen:api）。手で整形しない
+src/api/schema.d.ts

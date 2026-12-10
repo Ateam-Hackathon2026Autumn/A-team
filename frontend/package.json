@@ -12,7 +12,8 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "gen:api": "npx --yes openapi-typescript@7.13.0 ../backend/openapi.yaml -o src/api/schema.d.ts"
   },
   "dependencies": {
     "jotai": "^3.0.1",

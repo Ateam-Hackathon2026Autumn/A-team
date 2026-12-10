@@ -112,8 +112,14 @@ export function createDemoConsumerOrder(
   consumerDemoOrders.unshift(order);
   mockCartBody.items = [];
   refreshMockCart(true);
+  // 本物の API と同じ項目だけを返す（型が API の定義書から作られているので、違えば型エラーになる）
   const receipt: OrderReceipt = {
-    ...order,
+    id: order.id,
+    orderNo: order.orderNo,
+    paymentStatus: 'pending',
+    itemsTotal: order.itemsTotal,
+    shippingTotal: order.shippingTotal,
+    grandTotal: order.grandTotal,
     checkoutUrl: `/checkout/complete?orderId=${id}`,
     expiresAt: new Date(Date.now() + 1800000).toISOString(),
   };

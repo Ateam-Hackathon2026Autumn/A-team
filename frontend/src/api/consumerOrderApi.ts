@@ -4,6 +4,7 @@ import { toApiError } from './apiError';
 import type {
   OrderSummary,
   OrderDetail,
+  OrderCreateBody,
   OrderInput,
   OrderReceipt,
   OrderQuery,
@@ -31,17 +32,19 @@ export async function createConsumerOrder(
   input: OrderInput,
   key: string,
 ): Promise<OrderReceipt> {
+  // StrictSerializerが受け付ける項目のみ送る。
+  // 型を OrderCreateBody にしているので、定義書にない項目を足したり、項目名を間違えたりすると型エラーになる。
+  const body: OrderCreateBody = {
+    ...(input.shippingAddress
+      ? { shippingAddress: input.shippingAddress }
+      : { addressId: input.addressId }),
+    paymentMethod: input.paymentMethod,
+    expectedGrandTotal: input.expectedGrandTotal,
+  };
   const response = await apiFetch('/api/v1/orders', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
-    // StrictSerializerが受け付ける項目のみ送る。
-    body: JSON.stringify({
-      ...(input.shippingAddress
-        ? { shippingAddress: input.shippingAddress }
-        : { addressId: input.addressId }),
-      paymentMethod: input.paymentMethod,
-      expectedGrandTotal: input.expectedGrandTotal,
-    }),
+    body: JSON.stringify(body),
   });
   if (!response.ok)
     throw await toApiError(

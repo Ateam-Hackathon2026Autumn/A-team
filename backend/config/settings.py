@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "rest_framework",
+    "drf_spectacular",  # API の定義書（OpenAPI）をコードから作る
     "storages",
     "marche",  # モデル・マイグレーション・バッチ（管理コマンド）
     "api",  # API の views / serializers / services / tests
@@ -159,6 +160,8 @@ REST_FRAMEWORK = {
     ],
     # rating_avg などの DECIMAL を文字列ではなく数値で返す
     "COERCE_DECIMAL_TO_STRING": False,
+    # API の定義書（backend/openapi.yaml）を、views と serializers から作る
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     # 共通エラー形式 {errorCode, errorMsg, details}
     "EXCEPTION_HANDLER": "api.common.exceptions.exception_handler",
     # 同じIPからの回数制限（api/common/throttles.py の IPRateThrottle で scope を指定して使う）
@@ -177,6 +180,21 @@ REST_FRAMEWORK = {
         # 画像アップロード（同じユーザー。api/views/public/uploads.py）
         "image_upload": "60/hour",
     },
+}
+
+# --- API の定義書（OpenAPI）------------------------------------------------------
+# 作り方（backend/ で）: python manage.py spectacular --file openapi.yaml --validate --fail-on-warn
+# フロントの型（frontend/src/api/schema.d.ts）は、この定義書から作る（frontend/ で npm run gen:api）
+SPECTACULAR_SETTINGS = {
+    "TITLE": "つながるマルシェ API",
+    "VERSION": "1.0.0",
+    # 定義書に載せるのは「契約にした」API だけ（api/common/schema.py の CONTRACT_PATHS）
+    "PREPROCESSING_HOOKS": ["api.common.schema.only_contract_endpoints"],
+    # 定義書の項目名も、実際の JSON と同じキャメルケース（orderNo）にする
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "drf_spectacular.contrib.djangorestframework_camel_case.camelize_serializer_fields",
+    ],
 }
 
 # --- 認証・セッション -------------------------------------------------------

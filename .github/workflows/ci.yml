@@ -43,6 +43,16 @@ jobs:
         run: npm run lint
       - name: Prettier（整形済みか）
         run: npm run format:check
+      # フロントの API の型は、API の定義書（backend/openapi.yaml）から作る。
+      # 作り直して差分が出たら、定義書を変えたのに型を作り直していない
+      - name: API の型（schema.d.ts）が定義書と合っているか
+        run: |
+          npm run gen:api
+          if ! git diff --exit-code -- src/api/schema.d.ts; then
+            echo "::error::API の定義書が変わっています。frontend で npm run gen:api を実行して、src/api/schema.d.ts をコミットしてください。"
+            exit 1
+          fi
+      # バックエンドが API の形を変えて、フロントのコードと合わなくなると、ここで型エラーになる
       - name: 型チェック
         run: npm run typecheck
       - name: テスト
@@ -112,6 +122,15 @@ jobs:
       - run: pip install -r requirements.txt
       - name: マイグレーションの作り忘れがないか
         run: python manage.py makemigrations --check --dry-run
+      # API の定義書は、コード（views と serializers）から作る。
+      # 作り直して差分が出たら、API の形を変えたのに定義書を作り直していない
+      - name: API の定義書（openapi.yaml）がコードと合っているか
+        run: |
+          python manage.py spectacular --file openapi.yaml --validate --fail-on-warn
+          if ! git diff --exit-code -- openapi.yaml; then
+            echo "::error::API の形が変わっています。backend で python manage.py spectacular --file openapi.yaml を実行して、openapi.yaml と、作り直したフロントの型（npm run gen:api）をコミットしてください。"
+            exit 1
+          fi
       - name: テスト
         run: python manage.py test
 
