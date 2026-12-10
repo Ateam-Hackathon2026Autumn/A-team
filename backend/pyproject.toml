@@ -1,5 +1,5 @@
 # ruff（Python の lint）の設定。CI（.github/workflows/ci.yml）と手元で同じルールを使う。
-#   使い方: backend/ で `ruff check .`
+#   使い方: `pip install -r backend/requirements-dev.txt` で入れてから、backend/ で `ruff check .`
 # 既定のルール（構文エラー・未使用の import・未定義の名前など、バグに直結するものだけ）で検査する。
 # 整形（ruff format）は、今のコードと差が大きいのでまだ強制していない。
 [tool.ruff]

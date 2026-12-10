@@ -4,7 +4,7 @@
 # 手元で同じ確認をするコマンド:
 #   フロント:     cd frontend && npm run lint && npm run format:check && npm run typecheck && npm test
 #   バックエンド: docker compose exec backend python manage.py test
-#                 cd backend && ruff check .
+#                 pip install -r backend/requirements-dev.txt && ruff check backend
 #   インフラ:     terraform fmt -check -recursive infra
 name: CI
 
@@ -58,8 +58,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install ruff==0.15.12
-      # 設定は backend/pyproject.toml
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      # lint の道具とそのバージョンは backend/requirements-dev.txt、ルールは backend/pyproject.toml
+      - run: pip install -r backend/requirements-dev.txt
       - name: ruff
         run: ruff check backend
 
