@@ -46,6 +46,7 @@ from datetime import timezone as dt_timezone
 from django.conf import settings
 from django.db.models import Prefetch
 from django.utils import timezone
+from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -55,6 +56,7 @@ from marche.models import Order, OrderItem, OrderShipment
 
 from ...common.exceptions import ApiError, Conflict
 from ...common.pagination import paginate, validate_query
+from ...common.schema import ErrorResponseSerializer
 from ...common.throttles import IPRateThrottle
 from ...serializers.public.orders import (
     MAX_ID,
@@ -65,6 +67,7 @@ from ...serializers.public.orders import (
     MyOrderListQuerySerializer,
     MyOrderSummarySerializer,
     OrderCreateSerializer,
+    OrderReceiptSerializer,
 )
 from ...services import mail, payments
 from ...services.cart import cart_owner
@@ -117,12 +120,14 @@ class BaseOrderCreateView(APIView):
             checkout_url = mail.frontend_url(payments.SUCCESS_PATH, orderId=order.id)
             expires_at = order.ordered_at + DEV_CHECKOUT_TTL
 
-        return Response({
+        # レスポンスの形は OrderReceiptSerializer で決める（定義書・フロントの型と同じものを返すため）
+        receipt = OrderReceiptSerializer({
             "id": order.id, "order_no": order.order_no, "payment_status": order.payment_status,
             "items_total": order.items_total, "shipping_total": order.shipping_total,
             "grand_total": order.grand_total, "checkout_url": checkout_url,
-            "expires_at": timezone.localtime(expires_at),
-        }, status=status.HTTP_201_CREATED)
+            "expires_at": expires_at,
+        })
+        return Response(receipt.data, status=status.HTTP_201_CREATED)
 
 
 class OrderCreateView(BaseOrderCreateView):
@@ -131,6 +136,15 @@ class OrderCreateView(BaseOrderCreateView):
     permission_classes = [IsAuthenticated]
     serializer_class = OrderCreateSerializer
 
+    @extend_schema(
+        summary="会員の注文を作り、支払いページの URL を返す",
+        request=OrderCreateSerializer,
+        responses={
+            201: OrderReceiptSerializer,
+            400: OpenApiResponse(ErrorResponseSerializer, description="入力エラー（VALIDATION_ERROR）"),
+            409: OpenApiResponse(ErrorResponseSerializer, description="合計金額が変わった（QUOTE_CHANGED）・在庫不足など"),
+        },
+    )
     def post(self, request):
         return self.place_order(request, request.user)
 
@@ -141,6 +155,15 @@ class GuestOrderCreateView(BaseOrderCreateView):
     permission_classes = [AllowAny]
     serializer_class = GuestOrderCreateSerializer
 
+    @extend_schema(
+        summary="ゲストの注文を作り、支払いページの URL を返す",
+        request=GuestOrderCreateSerializer,
+        responses={
+            201: OrderReceiptSerializer,
+            400: OpenApiResponse(ErrorResponseSerializer, description="入力エラー（VALIDATION_ERROR）"),
+            409: OpenApiResponse(ErrorResponseSerializer, description="合計金額が変わった（QUOTE_CHANGED）・在庫不足など"),
+        },
+    )
     def post(self, request):
         if request.user.is_authenticated:
             raise Conflict("ALREADY_AUTHENTICATED", "ログイン中です。会員の注文画面からご注文ください。")

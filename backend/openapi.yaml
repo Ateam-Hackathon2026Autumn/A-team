@@ -1,0 +1,265 @@
+openapi: 3.0.3
+info:
+  title: つながるマルシェ API
+  version: 1.0.0
+paths:
+  /api/v1/guest/orders:
+    post:
+      operationId: guest_orders_create
+      description: POST /api/v1/guest/orders（ゲスト）
+      summary: ゲストの注文を作り、支払いページの URL を返す
+      tags:
+      - guest
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuestOrderCreate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/GuestOrderCreate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/GuestOrderCreate'
+        required: true
+      security:
+      - cookieAuth: []
+      - {}
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderReceipt'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: 入力エラー（VALIDATION_ERROR）
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: 合計金額が変わった（QUOTE_CHANGED）・在庫不足など
+  /api/v1/orders:
+    post:
+      operationId: orders_create
+      description: POST /api/v1/orders（会員）
+      summary: 会員の注文を作り、支払いページの URL を返す
+      tags:
+      - orders
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderCreate'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/OrderCreate'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/OrderCreate'
+        required: true
+      security:
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderReceipt'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: 入力エラー（VALIDATION_ERROR）
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+          description: 合計金額が変わった（QUOTE_CHANGED）・在庫不足など
+components:
+  schemas:
+    ErrorResponse:
+      type: object
+      description: 共通エラー形式（api/common/exceptions.py）。定義書に載せるためだけに使う
+      properties:
+        errorCode:
+          type: string
+          description: 'エラーの種類。例: VALIDATION_ERROR, QUOTE_CHANGED'
+        errorMsg:
+          type: string
+          description: 利用者に見せるメッセージ
+        details:
+          type: object
+          additionalProperties: {}
+          description: 400（入力エラー）のときだけ。項目名 → メッセージの一覧
+      required:
+      - errorCode
+      - errorMsg
+    GuestContact:
+      type: object
+      description: ゲストの連絡先。orders.guest_name（姓 名）・guest_email・guest_phone に入れる
+      properties:
+        lastName:
+          type: string
+          maxLength: 50
+        firstName:
+          type: string
+          maxLength: 50
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        phone:
+          type: string
+          maxLength: 20
+      required:
+      - email
+      - firstName
+      - lastName
+      - phone
+    GuestOrderCreate:
+      type: object
+      description: POST /api/v1/guest/orders（ゲスト）の本文。住所録はないので shippingAddress が必須
+      properties:
+        shippingAddress:
+          $ref: '#/components/schemas/ShippingAddress'
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethodEnum'
+        expectedGrandTotal:
+          type: integer
+          maximum: 99999999
+          minimum: 0
+        guestContact:
+          $ref: '#/components/schemas/GuestContact'
+      required:
+      - expectedGrandTotal
+      - guestContact
+      - paymentMethod
+      - shippingAddress
+    OrderCreate:
+      type: object
+      description: |-
+        POST /api/v1/orders（会員）の本文。expectedGrandTotal は確認画面で見せた合計（違えば 409 QUOTE_CHANGED）
+
+        お届け先は shippingAddress（入力）か addressId（住所録）のどちらか一方
+      properties:
+        shippingAddress:
+          $ref: '#/components/schemas/ShippingAddress'
+        addressId:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethodEnum'
+        expectedGrandTotal:
+          type: integer
+          maximum: 99999999
+          minimum: 0
+      required:
+      - expectedGrandTotal
+      - paymentMethod
+    OrderReceipt:
+      type: object
+      description: |-
+        POST /api/v1/orders・/api/v1/guest/orders のレスポンス（201）
+
+        この定義が API の定義書（backend/openapi.yaml）に載り、フロントの型（OrderReceipt）になる。
+        項目を足す・消す・名前を変えるときは、ここを直して定義書とフロントの型を作り直す。
+      properties:
+        id:
+          type: integer
+        orderNo:
+          type: string
+        paymentStatus:
+          $ref: '#/components/schemas/PaymentStatusEnum'
+        itemsTotal:
+          type: integer
+        shippingTotal:
+          type: integer
+        grandTotal:
+          type: integer
+        checkoutUrl:
+          type: string
+          description: 支払いページの URL。フロントはここへ移動する
+        expiresAt:
+          type: string
+          format: date-time
+          description: 支払いページの期限
+      required:
+      - checkoutUrl
+      - expiresAt
+      - grandTotal
+      - id
+      - itemsTotal
+      - orderNo
+      - paymentStatus
+      - shippingTotal
+    PaymentMethodEnum:
+      enum:
+      - card
+      - konbini
+      type: string
+      description: |-
+        * `card` - card
+        * `konbini` - konbini
+    PaymentStatusEnum:
+      enum:
+      - pending
+      - paid
+      - failed
+      type: string
+      description: |-
+        * `pending` - 支払い待ち
+        * `paid` - 支払い済み
+        * `failed` - 決済失敗・期限切れ
+    ShippingAddress:
+      type: object
+      description: お届け先。注文時点の値として orders.ship_* に写す
+      properties:
+        lastName:
+          type: string
+          maxLength: 50
+        firstName:
+          type: string
+          maxLength: 50
+        postalCode:
+          type: string
+          maxLength: 8
+        prefecture:
+          type: string
+          maxLength: 10
+        city:
+          type: string
+          maxLength: 50
+        addressLine1:
+          type: string
+          maxLength: 100
+        addressLine2:
+          type: string
+          nullable: true
+          maxLength: 100
+        phone:
+          type: string
+          maxLength: 20
+      required:
+      - addressLine1
+      - city
+      - firstName
+      - lastName
+      - phone
+      - postalCode
+      - prefecture
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sessionid

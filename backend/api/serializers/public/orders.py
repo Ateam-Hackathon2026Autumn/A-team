@@ -8,8 +8,8 @@
     には、どちらで送られても注文に写す形（name・postal_code・prefecture（名前）・city・address_line1・address_line2・phone）
     が入る
   - GuestOrderCreateSerializer: POST /api/v1/guest/orders の本文（shippingAddress と guestContact。addressId はない）
-  - レスポンス（201）は view が組み立てる: {id, orderNo, paymentStatus, itemsTotal, shippingTotal, grandTotal,
-    checkoutUrl, expiresAt}
+  - OrderReceiptSerializer: 上の2つのレスポンス（201）{id, orderNo, paymentStatus, itemsTotal, shippingTotal,
+    grandTotal, checkoutUrl, expiresAt}
   - MyOrderListQuerySerializer / MyOrderSummarySerializer: 注文履歴一覧（GET /api/v1/users/me/orders）
       1件 {id, orderNo, paymentStatus, paymentMethod, itemsTotal, shippingTotal, grandTotal, orderedAt,
            shipments: [{id, producerId, producerName, temperatureZone, status, shippingFee}]}
@@ -132,6 +132,23 @@ class OrderCreateSerializer(StrictSerializer):
                 "phone": address.phone,
             }
         return data
+
+
+class OrderReceiptSerializer(serializers.Serializer):
+    """POST /api/v1/orders・/api/v1/guest/orders のレスポンス（201）
+
+    この定義が API の定義書（backend/openapi.yaml）に載り、フロントの型（OrderReceipt）になる。
+    項目を足す・消す・名前を変えるときは、ここを直して定義書とフロントの型を作り直す。
+    """
+
+    id = serializers.IntegerField()
+    order_no = serializers.CharField()
+    payment_status = serializers.ChoiceField(choices=Order.PaymentStatus.choices)
+    items_total = serializers.IntegerField()
+    shipping_total = serializers.IntegerField()
+    grand_total = serializers.IntegerField()
+    checkout_url = serializers.CharField(help_text="支払いページの URL。フロントはここへ移動する")
+    expires_at = serializers.DateTimeField(help_text="支払いページの期限")
 
 
 class GuestOrderCreateSerializer(OrderCreateSerializer):

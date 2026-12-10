@@ -39,6 +39,25 @@ docker compose exec backend python manage.py createsuperuser # 初回のみ実�
 
 `frontend/` で `npm run lint` を実行するとコードを検査できます。`npm run format` で整形し、`npm run format:check` で整形済みか確認できます。
 
+### API の形を変えるとき（定義書と型の作り直し）
+
+フロントとバックエンドの間の「API の形」は、`backend/openapi.yaml`（API の定義書）にまとめています。この定義書は手で書かず、バックエンドのコードから作ります。フロントの型（`frontend/src/api/schema.d.ts`）は、定義書から作ります。
+
+```text
+バックエンドのコード（views・serializers） → backend/openapi.yaml → frontend/src/api/schema.d.ts
+```
+
+定義書に載っている API のリクエスト・レスポンスを変えたら、次の 2 つを実行して、変わったファイルを一緒にコミットします。
+
+```bash
+docker compose exec backend python manage.py spectacular --file openapi.yaml --validate --fail-on-warn
+docker compose exec frontend npm run gen:api
+```
+
+作り直したあと、フロントのコードが新しい形と合わなければ `npm run typecheck` でエラーになります。作り直しを忘れると CI が失敗します。
+
+いま定義書に載っているのは、注文を作る API（`POST /api/v1/orders`・`POST /api/v1/guest/orders`）だけです。ほかの API を載せる手順は `backend/api/common/schema.py` の冒頭にあります。
+
 ### 開発用のデータ
 
 カテゴリー・エリア・都道府県のマスタは Compose の起動時に投入されます。画面確認用の会員・商品などが必要な場合は `seed_dev` を実行します。
